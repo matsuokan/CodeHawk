@@ -102,6 +102,17 @@ class Settings(BaseSettings):
     github_webhook_secret: str
     github_pat: str
 
+    # GitHub OAuth App (Phase 6 Dashboard用)
+    github_oauth_client_id: str = ""
+    github_oauth_client_secret: str = ""
+
+    # JWT (Phase 6 Dashboard認証用)
+    # 本番環境では openssl rand -hex 32 で生成した値を使用すること
+    jwt_secret: str = "dev-secret-change-in-production"
+
+    # Dashboard URL (OAuthコールバック後のリダイレクト先)
+    dashboard_url: str = "http://localhost:5173"
+
     # Claude / Anthropic
     anthropic_api_key: str
     claude_model: str = "claude-sonnet-4-6"

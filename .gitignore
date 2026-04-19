@@ -49,3 +49,8 @@ logs/
 # Sandbox一時ファイル
 sandbox/repos/
 sandbox/tmp/
+
+# Node.js
+node_modules/
+dashboard/dist/
+dashboard/.vite/

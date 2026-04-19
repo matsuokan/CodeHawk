@@ -27,11 +27,15 @@ CREATE TABLE IF NOT EXISTS reviews (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     repo_full_name  TEXT NOT NULL,
     pr_number       INTEGER NOT NULL,
+    tenant_id       TEXT NOT NULL DEFAULT '',
     provider        TEXT NOT NULL,
     model           TEXT NOT NULL,
     summary         TEXT NOT NULL,
     inline_count    INTEGER NOT NULL DEFAULT 0,
     critical_count  INTEGER NOT NULL DEFAULT 0,
+    input_tokens    INTEGER NOT NULL DEFAULT 0,
+    output_tokens   INTEGER NOT NULL DEFAULT 0,
+    duration_ms     INTEGER NOT NULL DEFAULT 0,
     created_at      TEXT NOT NULL,
     metadata        TEXT DEFAULT '{}'
 );
@@ -60,6 +64,21 @@ CREATE TABLE IF NOT EXISTS feedback (
     rating      INTEGER NOT NULL CHECK(rating IN (-1, 0, 1)),
     reason      TEXT DEFAULT '',
     created_at  TEXT NOT NULL
+);
+"""
+
+# DDL: リポジトリ管理テーブル (Phase 6)
+CREATE_REPOSITORIES_TABLE = """
+CREATE TABLE IF NOT EXISTS repositories (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id           TEXT NOT NULL,
+    owner               TEXT NOT NULL,
+    name                TEXT NOT NULL,
+    full_name           TEXT NOT NULL,
+    primary_language    TEXT DEFAULT NULL,
+    enabled             INTEGER NOT NULL DEFAULT 1,
+    created_at          TEXT NOT NULL,
+    UNIQUE(tenant_id, full_name)
 );
 """
 
@@ -95,11 +114,26 @@ class ReviewStore:
         return conn
 
     def _init_db(self) -> None:
-        """DBとテーブルを初期化する"""
+        """DBとテーブルを初期化する（マイグレーション対応）"""
         with self._get_conn() as conn:
             conn.execute(CREATE_REVIEWS_TABLE)
             conn.execute(CREATE_COMMENTS_TABLE)
             conn.execute(CREATE_FEEDBACK_TABLE)
+            conn.execute(CREATE_REPOSITORIES_TABLE)
+            # 追加カラムのマイグレーション（既存DBに対する後方互换ALTER）
+            for col, col_type, default in [
+                ("tenant_id", "TEXT", "''"),
+                ("input_tokens", "INTEGER", "0"),
+                ("output_tokens", "INTEGER", "0"),
+                ("duration_ms", "INTEGER", "0"),
+            ]:
+                try:
+                    conn.execute(
+                        f"ALTER TABLE reviews ADD COLUMN {col} {col_type} NOT NULL DEFAULT {default}"
+                    )
+                    logger.info("Migration: added column reviews.%s", col)
+                except Exception:
+                    pass  # 既に存在する場合はスキップ
         logger.info("ReviewStore initialized | db=%s", self._db_path)
 
     def save_review(
@@ -111,6 +145,10 @@ class ReviewStore:
         summary: str,
         inline_comments: List[dict],
         metadata: Optional[dict] = None,
+        tenant_id: str = "",
+        input_tokens: int = 0,
+        output_tokens: int = 0,
+        duration_ms: int = 0,
     ) -> int:
         """
         レビュー結果をDBに保存する。
@@ -136,18 +174,23 @@ class ReviewStore:
             cursor = conn.execute(
                 """
                 INSERT INTO reviews
-                    (repo_full_name, pr_number, provider, model, summary,
-                     inline_count, critical_count, created_at, metadata)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (repo_full_name, pr_number, tenant_id, provider, model, summary,
+                     inline_count, critical_count, input_tokens, output_tokens,
+                     duration_ms, created_at, metadata)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     repo_full_name,
                     pr_number,
+                    tenant_id,
                     provider,
                     model,
                     summary,
                     len(inline_comments),
                     critical_count,
+                    input_tokens,
+                    output_tokens,
+                    duration_ms,
                     now,
                     json.dumps(metadata or {}),
                 ),
@@ -284,3 +327,190 @@ class ReviewStore:
             stats["total"] += row["cnt"]
 
         return stats
+
+    # ─────────────────────────────────────────────────────────────
+    # Phase 6: ダッシュボードAPI用クエリメソッド
+    # ─────────────────────────────────────────────────────────────
+
+    def get_stats(self, tenant_id: str) -> dict:
+        """
+        テナントのレビュー統計を返す。
+
+        Returns:
+            dict: StatsResponse 相当の集計データ
+        """
+        with self._get_conn() as conn:
+            # 全件集計
+            row = conn.execute(
+                """
+                SELECT
+                    COUNT(*)                   as total_prs,
+                    COALESCE(SUM(inline_count), 0)   as total_comments,
+                    COALESCE(SUM(critical_count), 0) as total_critical,
+                    COALESCE(SUM(input_tokens), 0)   as total_input_tokens,
+                    COALESCE(SUM(output_tokens), 0)  as total_output_tokens
+                FROM reviews
+                WHERE tenant_id = ?
+                """,
+                (tenant_id,),
+            ).fetchone()
+
+            # 今月の件数
+            import datetime as dt
+            this_month = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m")
+            month_row = conn.execute(
+                """
+                SELECT COUNT(*) as cnt
+                FROM reviews
+                WHERE tenant_id = ? AND created_at LIKE ?
+                """,
+                (tenant_id, f"{this_month}%"),
+            ).fetchone()
+
+        return {
+            "total_prs_reviewed": row["total_prs"] or 0,
+            "total_comments": row["total_comments"] or 0,
+            "total_security_findings": row["total_critical"] or 0,
+            "total_input_tokens": row["total_input_tokens"] or 0,
+            "total_output_tokens": row["total_output_tokens"] or 0,
+            "this_month_prs": month_row["cnt"] or 0,
+        }
+
+    def get_reviews_paginated(
+        self,
+        tenant_id: str,
+        page: int = 1,
+        per_page: int = 20,
+        risk_filter: Optional[str] = None,
+        repo_filter: Optional[str] = None,
+    ) -> tuple[List[dict], int]:
+        """
+        テナントのレビュー一覧をページネーションで返す。
+
+        Returns:
+            Tuple[List[dict], int]: (レビューリスト, 総件数)
+        """
+        offset = (page - 1) * per_page
+        conditions = ["tenant_id = ?"]
+        params: list = [tenant_id]
+
+        if risk_filter:
+            # critical_count > 0 → high/critical 扱い
+            if risk_filter in ("high", "critical"):
+                conditions.append("critical_count > 0")
+            elif risk_filter == "medium":
+                conditions.append("critical_count = 0 AND inline_count > 3")
+            elif risk_filter == "low":
+                conditions.append("critical_count = 0 AND inline_count <= 3")
+
+        if repo_filter:
+            conditions.append("repo_full_name LIKE ?")
+            params.append(f"%{repo_filter}%")
+
+        where = " AND ".join(conditions)
+
+        with self._get_conn() as conn:
+            total_row = conn.execute(
+                f"SELECT COUNT(*) as cnt FROM reviews WHERE {where}", params
+            ).fetchone()
+            total = total_row["cnt"] or 0
+
+            rows = conn.execute(
+                f"""
+                SELECT * FROM reviews
+                WHERE {where}
+                ORDER BY created_at DESC
+                LIMIT ? OFFSET ?
+                """,
+                params + [per_page, offset],
+            ).fetchall()
+
+        return [dict(r) for r in rows], total
+
+    def get_usage_this_month(self, tenant_id: str) -> dict:
+        """今月の使用量を返す"""
+        import datetime as dt
+        this_month = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m")
+        with self._get_conn() as conn:
+            row = conn.execute(
+                """
+                SELECT
+                    COUNT(*) as prs_reviewed,
+                    COALESCE(SUM(input_tokens), 0) as input_tokens,
+                    COALESCE(SUM(output_tokens), 0) as output_tokens
+                FROM reviews
+                WHERE tenant_id = ? AND created_at LIKE ?
+                """,
+                (tenant_id, f"{this_month}%"),
+            ).fetchone()
+        return {
+            "year_month": this_month,
+            "prs_reviewed": row["prs_reviewed"] or 0,
+            "input_tokens": row["input_tokens"] or 0,
+            "output_tokens": row["output_tokens"] or 0,
+        }
+
+    # ─────────────────────────────────────────────────────────────
+    # Phase 6: リポジトリ管理
+    # ─────────────────────────────────────────────────────────────
+
+    def list_repositories(self, tenant_id: str) -> List[dict]:
+        """テナントのリポジトリ一覧を返す"""
+        with self._get_conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT r.*,
+                       (SELECT COUNT(*) FROM reviews rv
+                        WHERE rv.tenant_id = r.tenant_id
+                          AND rv.repo_full_name = r.full_name) as review_count,
+                       (SELECT MAX(rv.created_at) FROM reviews rv
+                        WHERE rv.tenant_id = r.tenant_id
+                          AND rv.repo_full_name = r.full_name) as last_reviewed_at
+                FROM repositories r
+                WHERE r.tenant_id = ?
+                ORDER BY r.full_name ASC
+                """,
+                (tenant_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def add_repository(
+        self,
+        tenant_id: str,
+        owner: str,
+        name: str,
+        primary_language: Optional[str] = None,
+    ) -> int:
+        """リポジトリを追加する（既存の場合はUPSERT）"""
+        now = datetime.now(timezone.utc).isoformat()
+        full_name = f"{owner}/{name}"
+        with self._get_conn() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO repositories (tenant_id, owner, name, full_name, primary_language, enabled, created_at)
+                VALUES (?, ?, ?, ?, ?, 1, ?)
+                ON CONFLICT(tenant_id, full_name) DO NOTHING
+                """,
+                (tenant_id, owner, name, full_name, primary_language, now),
+            )
+        logger.info("Repository added | tenant=%s | repo=%s", tenant_id, full_name)
+        return cursor.lastrowid or 0
+
+    def toggle_repository(self, repo_id: int, tenant_id: str) -> Optional[dict]:
+        """リポジトリの有効/無効を切り替える"""
+        with self._get_conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM repositories WHERE id = ? AND tenant_id = ?",
+                (repo_id, tenant_id),
+            ).fetchone()
+            if row is None:
+                return None
+            new_enabled = 0 if row["enabled"] else 1
+            conn.execute(
+                "UPDATE repositories SET enabled = ? WHERE id = ?",
+                (new_enabled, repo_id),
+            )
+            updated = conn.execute(
+                "SELECT * FROM repositories WHERE id = ?", (repo_id,)
+            ).fetchone()
+        return dict(updated)
