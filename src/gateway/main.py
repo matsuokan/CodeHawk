@@ -128,6 +128,24 @@ async def auth_github_callback(code: str = "", error: str = "") -> RedirectRespo
 
 
 # ─────────────────────────────────────────────────────────────────
+# Phase 7 準備: GitLab Webhook スタブ
+# ─────────────────────────────────────────────────────────────────
+
+@app.post("/webhook/gitlab", tags=["webhook"], summary="GitLab Webhook (Phase 7 stub)")
+async def gitlab_webhook(request: Request) -> dict:
+    """
+    GitLab Webhook receiver — Phase 7 で本実装。
+    現時点では受信してログだけ残す。
+    """
+    body = await request.body()
+    logger.info(
+        "GitLab webhook received (not yet implemented) | body_size=%d",
+        len(body),
+    )
+    return {"status": "received", "note": "GitLab support coming in Phase 7"}
+
+
+# ─────────────────────────────────────────────────────────────────
 # ライフサイクルイベント
 # ─────────────────────────────────────────────────────────────────
 @app.on_event("startup")

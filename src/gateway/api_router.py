@@ -203,7 +203,11 @@ async def get_service_status() -> Dict[str, Any]:
 from fastapi import Depends
 from src.gateway.auth import TokenPayload, get_current_user
 from src.gateway.schemas import (
+    AddLearningRequest,
     AddRepositoryRequest,
+    ConfigYamlResponse,
+    LearningItem,
+    LearningListResponse,
     MeResponse,
     PaginatedReviews,
     RepositoryItem,
@@ -214,6 +218,7 @@ from src.gateway.schemas import (
     StatsResponse,
     TokenUsage,
     UsageResponse,
+    WebhookSecretResponse,
 )
 from src.knowledge.store import ReviewStore
 
@@ -533,3 +538,170 @@ async def get_usage(
         plan=plan,  # type: ignore[arg-type]
     )
 
+
+# ─────────────────────────────────────────────────────────────────
+# Phase 6b: Settings エンドポイント
+# ─────────────────────────────────────────────────────────────────
+
+@router.get(
+    "/settings/webhook-secret",
+    response_model=WebhookSecretResponse,
+    summary="Webhook Secret取得（マスク済み）",
+    tags=["settings"],
+)
+async def get_webhook_secret(
+    user: TokenPayload = Depends(get_current_user),
+) -> WebhookSecretResponse:
+    """GitHub Webhook Secretを取得する。前4文字のみ表示、残りはマスク。"""
+    from src.gateway.config import get_settings
+    settings = get_settings()
+    secret = settings.github_webhook_secret or ""
+    if len(secret) > 4:
+        masked = secret[:4] + "•" * (len(secret) - 4)
+    else:
+        masked = "•" * len(secret) if secret else "(not set)"
+
+    # Webhook URL は API ベース URL + /webhook/github
+    base_url = settings.dashboard_url.rstrip("/").replace(":5173", ":8080")
+    webhook_url = f"{base_url}/webhook/github"
+
+    return WebhookSecretResponse(
+        masked_secret=masked,
+        webhook_url=webhook_url,
+    )
+
+
+CODEHAWK_YAML_TEMPLATE = """\
+# .CodeHawk.yaml — CodeHawk 設定ファイル
+# リポジトリルートに配置してください
+
+language: ja
+
+llm:
+  provider: claude
+  model: claude-sonnet-4-6
+
+review:
+  max_files: 30
+  ignore_patterns:
+    - "*.lock"
+    - "*.min.js"
+    - "vendor/**"
+
+security:
+  enabled: true
+  check_secrets: true
+
+notification:
+  discord: false
+"""
+
+
+@router.get(
+    "/settings/config-yaml",
+    response_model=ConfigYamlResponse,
+    summary=".CodeHawk.yaml テンプレート",
+    tags=["settings"],
+)
+async def get_config_yaml(
+    user: TokenPayload = Depends(get_current_user),
+) -> ConfigYamlResponse:
+    """デフォルトの .CodeHawk.yaml テンプレートを返す"""
+    return ConfigYamlResponse(yaml_content=CODEHAWK_YAML_TEMPLATE)
+
+
+# ─────────────────────────────────────────────────────────────────
+# Phase 6b: Learnings エンドポイント
+# ─────────────────────────────────────────────────────────────────
+
+@router.get(
+    "/learnings",
+    response_model=LearningListResponse,
+    summary="学習ルール一覧",
+    tags=["learnings"],
+)
+async def list_learnings(
+    language: str = "",
+    user: TokenPayload = Depends(get_current_user),
+    store: ReviewStore = Depends(_get_store),
+) -> LearningListResponse:
+    """テナントの学習ルール一覧を取得する。languageパラメータでフィルタ可能。"""
+    items = store.list_learnings(
+        tenant_id=user.github_login,
+        language=language or None,
+    )
+    learning_items = [
+        LearningItem(
+            id=item["id"],
+            rule_text=item["rule_text"],
+            language=item.get("language", "all"),
+            context=item.get("context", ""),
+            usage_count=item.get("usage_count", 0),
+            created_at=item.get("created_at", ""),
+        )
+        for item in items
+    ]
+    return LearningListResponse(items=learning_items, total=len(learning_items))
+
+
+@router.post(
+    "/learnings",
+    response_model=LearningItem,
+    summary="学習ルール追加",
+    status_code=status.HTTP_201_CREATED,
+    tags=["learnings"],
+)
+async def add_learning(
+    body: AddLearningRequest,
+    user: TokenPayload = Depends(get_current_user),
+    store: ReviewStore = Depends(_get_store),
+) -> LearningItem:
+    """新しい学習ルールを追加する。"""
+    learning_id = store.add_learning(
+        tenant_id=user.github_login,
+        rule_text=body.rule_text,
+        language=body.language,
+        context=body.context,
+    )
+    # 追加したレコードを取得して返す
+    items = store.list_learnings(tenant_id=user.github_login)
+    for item in items:
+        if item["id"] == learning_id:
+            return LearningItem(
+                id=item["id"],
+                rule_text=item["rule_text"],
+                language=item.get("language", "all"),
+                context=item.get("context", ""),
+                usage_count=item.get("usage_count", 0),
+                created_at=item.get("created_at", ""),
+            )
+    # フォールバック（通常ここには到達しない）
+    from datetime import datetime, timezone
+    return LearningItem(
+        id=learning_id,
+        rule_text=body.rule_text,
+        language=body.language,
+        context=body.context,
+        usage_count=0,
+        created_at=datetime.now(timezone.utc).isoformat(),
+    )
+
+
+@router.delete(
+    "/learnings/{learning_id}",
+    summary="学習ルール削除",
+    tags=["learnings"],
+)
+async def delete_learning(
+    learning_id: int,
+    user: TokenPayload = Depends(get_current_user),
+    store: ReviewStore = Depends(_get_store),
+) -> dict:
+    """学習ルールを削除する。"""
+    deleted = store.delete_learning(
+        learning_id=learning_id,
+        tenant_id=user.github_login,
+    )
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Learning not found")
+    return {"deleted": True, "id": learning_id}

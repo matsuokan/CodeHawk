@@ -82,6 +82,19 @@ CREATE TABLE IF NOT EXISTS repositories (
 );
 """
 
+# DDL: 学習ルールテーブル (Phase 6b)
+CREATE_LEARNINGS_TABLE = """
+CREATE TABLE IF NOT EXISTS learnings (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id     TEXT NOT NULL,
+    rule_text     TEXT NOT NULL,
+    language      TEXT NOT NULL DEFAULT 'all',
+    context       TEXT DEFAULT '',
+    usage_count   INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT NOT NULL
+);
+"""
+
 
 class ReviewStore:
     """
@@ -120,6 +133,7 @@ class ReviewStore:
             conn.execute(CREATE_COMMENTS_TABLE)
             conn.execute(CREATE_FEEDBACK_TABLE)
             conn.execute(CREATE_REPOSITORIES_TABLE)
+            conn.execute(CREATE_LEARNINGS_TABLE)
             # 追加カラムのマイグレーション（既存DBに対する後方互换ALTER）
             for col, col_type, default in [
                 ("tenant_id", "TEXT", "''"),
@@ -514,3 +528,63 @@ class ReviewStore:
                 "SELECT * FROM repositories WHERE id = ?", (repo_id,)
             ).fetchone()
         return dict(updated)
+
+    # ─────────────────────────────────────────────────────────────
+    # 学習ルール (Learnings) — Phase 6b
+    # ─────────────────────────────────────────────────────────────
+
+    def list_learnings(
+        self, tenant_id: str, language: Optional[str] = None
+    ) -> List[dict]:
+        """テナントの学習ルール一覧を取得する"""
+        with self._get_conn() as conn:
+            if language and language != "all":
+                rows = conn.execute(
+                    """SELECT * FROM learnings
+                       WHERE tenant_id = ? AND (language = ? OR language = 'all')
+                       ORDER BY created_at DESC""",
+                    (tenant_id, language),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """SELECT * FROM learnings
+                       WHERE tenant_id = ?
+                       ORDER BY created_at DESC""",
+                    (tenant_id,),
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def add_learning(
+        self,
+        tenant_id: str,
+        rule_text: str,
+        language: str = "all",
+        context: str = "",
+    ) -> int:
+        """学習ルールを追加する"""
+        now = datetime.now(timezone.utc).isoformat()
+        with self._get_conn() as conn:
+            cursor = conn.execute(
+                """INSERT INTO learnings
+                   (tenant_id, rule_text, language, context, usage_count, created_at)
+                   VALUES (?, ?, ?, ?, 0, ?)""",
+                (tenant_id, rule_text, language, context, now),
+            )
+        learning_id = cursor.lastrowid or 0
+        logger.info(
+            "Learning added | tenant=%s | id=%s | lang=%s",
+            tenant_id, learning_id, language,
+        )
+        return learning_id
+
+    def delete_learning(self, learning_id: int, tenant_id: str) -> bool:
+        """学習ルールを削除する。成功=True, 存在しない=False"""
+        with self._get_conn() as conn:
+            cursor = conn.execute(
+                "DELETE FROM learnings WHERE id = ? AND tenant_id = ?",
+                (learning_id, tenant_id),
+            )
+        deleted = cursor.rowcount > 0
+        if deleted:
+            logger.info("Learning deleted | tenant=%s | id=%s", tenant_id, learning_id)
+        return deleted

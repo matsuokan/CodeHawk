@@ -51,6 +51,7 @@ async def run_review_pipeline(
     repo_full_name: str,
     pr_number: int,
     dry_run: bool = False,
+    platform: str = "github",
 ) -> Dict[str, Any]:
     """
     Phase 5 レビューパイプライン（並列化・キャッシュ統合版）
@@ -59,6 +60,7 @@ async def run_review_pipeline(
         repo_full_name: "owner/repo" 形式
         pr_number: PRナンバー
         dry_run: Trueの場合GitHub投稿をスキップ
+        platform: "github" | "gitlab" (プラットフォーム選択; Phase 7準備)
 
     Returns:
         dict: レビュー結果サマリー + ReviewMetrics
@@ -200,20 +202,27 @@ async def run_review_pipeline(
         review_result.model_used,
     )
 
-    # ── Step 6: GitHub投稿 ────────────────────────────────────────
+    # ── Step 6: プラットフォーム投稿 ──────────────────────────────────
     comment_count = 0
     if not dry_run:
-        with metrics.measure("post"):
-            commenter = GitHubCommenter(github_pat=settings.github_pat)
-            comment_count = await commenter.post_review(
-                repo_full_name=repo_full_name,
-                pr_number=pr_number,
-                review_result=review_result,
-                pr_context=pr_context,
+        if platform == "github":
+            with metrics.measure("post"):
+                commenter = GitHubCommenter(github_pat=settings.github_pat)
+                comment_count = await commenter.post_review(
+                    repo_full_name=repo_full_name,
+                    pr_number=pr_number,
+                    review_result=review_result,
+                    pr_context=pr_context,
+                )
+            logger.info("GitHub review posted | comments=%d", comment_count)
+        else:
+            # Phase 7: GitLab/Bitbucket は platform 経由で投稿
+            logger.warning(
+                "Platform '%s' posting not yet implemented, skipping | repo=%s | pr=#%d",
+                platform, repo_full_name, pr_number,
             )
-        logger.info("GitHub review posted | comments=%d", comment_count)
     else:
-        logger.info("dry_run=True: GitHub投稿をスキップしました")
+        logger.info("dry_run=True: %s投稿をスキップしました", platform)
 
     # ── キャッシュ保存 ────────────────────────────────────────────
     result_summary = {

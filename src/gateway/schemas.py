@@ -162,3 +162,45 @@ class UsageResponse(BaseModel):
     reset_at: str                      # ISO8601 — 月初リセット日
     token_usage: TokenUsage = Field(default_factory=TokenUsage)
     plan: PlanTier = "free"
+
+
+# ─────────────────────────────────────────────────────────────────
+# 設定 (Settings)
+# ─────────────────────────────────────────────────────────────────
+
+class WebhookSecretResponse(BaseModel):
+    """GET /api/v1/settings/webhook-secret"""
+    masked_secret: str        # "abcd••••••••••••"
+    webhook_url: str          # "https://host/webhook/github"
+
+
+class ConfigYamlResponse(BaseModel):
+    """GET /api/v1/settings/config-yaml"""
+    yaml_content: str         # .CodeHawk.yaml テンプレート文字列
+
+
+# ─────────────────────────────────────────────────────────────────
+# 学習ルール (Learnings)
+# ─────────────────────────────────────────────────────────────────
+
+class LearningItem(BaseModel):
+    """学習ルール1件"""
+    id: int
+    rule_text: str
+    language: str = "all"      # "python" | "javascript" | "all" etc.
+    context: str = ""
+    usage_count: int = 0
+    created_at: str            # ISO8601
+
+
+class AddLearningRequest(BaseModel):
+    """POST /api/v1/learnings"""
+    rule_text: str
+    language: str = "all"
+    context: str = ""
+
+
+class LearningListResponse(BaseModel):
+    """GET /api/v1/learnings"""
+    items: List[LearningItem]
+    total: int

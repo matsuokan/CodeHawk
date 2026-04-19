@@ -8,6 +8,8 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { ReviewsPage } from "./pages/ReviewsPage";
 import { ReviewDetailPage } from "./pages/ReviewDetailPage";
 import { RepositoriesPage } from "./pages/RepositoriesPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import { LearningsPage } from "./pages/LearningsPage";
 
 const App = () => (
   <Routes>
@@ -29,6 +31,8 @@ const App = () => (
       <Route path="reviews" element={<ReviewsPage />} />
       <Route path="reviews/:id" element={<ReviewDetailPage />} />
       <Route path="repositories" element={<RepositoriesPage />} />
+      <Route path="settings" element={<SettingsPage />} />
+      <Route path="learnings" element={<LearningsPage />} />
     </Route>
 
     {/* フォールバック */}

@@ -6,6 +6,8 @@ const NAV_ITEMS = [
   { path: "/dashboard",    icon: "📊", label: "ダッシュボード" },
   { path: "/reviews",      icon: "🔍", label: "レビュー履歴" },
   { path: "/repositories", icon: "📁", label: "リポジトリ" },
+  { path: "/learnings",    icon: "🧠", label: "学習ルール" },
+  { path: "/settings",     icon: "⚙️", label: "設定" },
 ];
 
 export const Layout = () => {
