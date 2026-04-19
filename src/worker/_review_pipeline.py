@@ -11,6 +11,9 @@ from typing import Any, Dict
 import httpx
 import yaml
 
+from src.analyzer.linter_runner import LinterRunner
+from src.analyzer.sast_runner import SASTRunner
+from src.analyzer.secrets_checker import SecretsChecker
 from src.collector.diff_parser import DiffParser
 from src.collector.issue_linker import IssueLinker
 from src.engine.llm_router import LLMRouter
@@ -68,6 +71,41 @@ async def run_review_pipeline(
     )
     logger.info("Referenced issues fetched: %d", len(referenced_issues))
 
+    # ── Step 3.5: Analyzer並列実行 (Phase 2) ──────────────────
+    # .CodeHawk.yaml の tools 設定に基づくLinter/SAST/シークレット検出を並列実行
+    changed_file_paths = [f.path for f in pr_context.changed_files]
+    analyzer_results = []
+
+    if repo_config.tools.linters:
+        linter_runner = LinterRunner(linters=repo_config.tools.linters)
+        linter_results = await linter_runner.run_all(
+            file_paths=changed_file_paths, cwd="."
+        )
+        analyzer_results.extend(linter_results)
+        total_findings = sum(len(r.findings) for r in linter_results)
+        logger.info("Linter analysis complete | tools=%d | findings=%d",
+                    len(linter_results), total_findings)
+
+    if repo_config.tools.sast:
+        sast_runner = SASTRunner(sast_tools=repo_config.tools.sast)
+        sast_results = await sast_runner.run_all(
+            file_paths=changed_file_paths, cwd="."
+        )
+        analyzer_results.extend(sast_results)
+        total_findings = sum(len(r.findings) for r in sast_results)
+        logger.info("SAST analysis complete | tools=%d | findings=%d",
+                    len(sast_results), total_findings)
+
+    if repo_config.tools.secrets:
+        secrets_checker = SecretsChecker(secrets_tools=repo_config.tools.secrets)
+        secrets_results = await secrets_checker.run_all(
+            file_paths=changed_file_paths, cwd="."
+        )
+        analyzer_results.extend(secrets_results)
+        total_findings = sum(len(r.findings) for r in secrets_results)
+        logger.info("Secrets check complete | tools=%d | findings=%d",
+                    len(secrets_results), total_findings)
+
     # ── Step 4: LLMプロバイダー選択 ──────────────────────────────
     llm_router = LLMRouter(settings=settings, repo_config=repo_config)
     provider = await llm_router.get_provider()
@@ -77,6 +115,7 @@ async def run_review_pipeline(
     review_result = await review_agent.run(
         pr_context=pr_context,
         referenced_issues=referenced_issues,
+        analyzer_results=analyzer_results or None,
     )
     logger.info(
         "Review completed | summary_len=%d | inline_comments=%d | provider=%s/%s",

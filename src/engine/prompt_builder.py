@@ -118,6 +118,36 @@ class PromptBuilder:
         system_prompt = self._build_system_prompt()
         return system_prompt, user_prompt
 
+    def build_analyzer_review_prompt(
+        self,
+        pr_context: PRContext,
+        tool_findings: List,
+    ) -> tuple[str, str]:
+        """
+        Pass 3 (Analyzer Integration) のプロンプトを構築する。
+
+        Args:
+            pr_context: PR diff・メタ情報
+            tool_findings: Linter/SAST/シークレット検出の検出結果リスト
+
+        Returns:
+            tuple[str, str]: (system_prompt, user_prompt)
+        """
+        template = self._env.get_template("analyzer_review.j2")
+        user_prompt = template.render(
+            pr=pr_context,
+            tool_findings=tool_findings,
+            config=self._config,
+            language=self._config.language,
+        )
+        system_prompt = self._build_system_prompt()
+        logger.debug(
+            "Pass 3 prompt built | findings=%d | prompt_len=%d",
+            len(tool_findings),
+            len(user_prompt),
+        )
+        return system_prompt, user_prompt
+
     def _build_system_prompt(self) -> str:
         """言語設定に基づいてシステムプロンプトを生成する"""
         if self._config.language == "ja":

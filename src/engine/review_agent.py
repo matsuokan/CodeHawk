@@ -1,6 +1,6 @@
 """
 CodeHawk Engine — Review Agent
-Phase 1 マルチパスレビュー実行エンジン（Pass 1: Summary, Pass 2: Line Review）
+Phase 2 マルチパスレビュー実行エンジン（Pass 1: Summary, Pass 2: Line Review, Pass 3: Analyzer）
 
 FROZEN: ReviewResult / InlineComment データクラスの変更は AGENTS.md の承認が必要。
 """
@@ -67,6 +67,7 @@ class ReviewAgent:
         self,
         pr_context: PRContext,
         referenced_issues: List[IssueContext],
+        analyzer_results: Optional[List] = None,
     ) -> ReviewResult:
         """
         マルチパスレビューを実行する。
@@ -74,6 +75,7 @@ class ReviewAgent:
         Args:
             pr_context: PR diff・メタ情報
             referenced_issues: 関連Issueのコンテキスト
+            analyzer_results: Linter/SAST/シークレット検出結果（Phase 2以降）
 
         Returns:
             ReviewResult: サマリーとインラインコメント
@@ -144,6 +146,51 @@ class ReviewAgent:
             )
         else:
             logger.info("Pass 2 skipped | no reviewable files or empty diff")
+
+        # ── Pass 3: Analyzer Integration ────────────────────────────────
+        # Linter/SAST/シークレット検出結果がある場合のみ実行
+        if analyzer_results:
+            # 全ツールの findings をフラット化
+            all_findings = [
+                finding
+                for result in analyzer_results
+                for finding in getattr(result, "findings", [])
+            ]
+
+            if all_findings:
+                logger.info(
+                    "Pass 3 (Analyzer) starting | findings=%d | tools=%s",
+                    len(all_findings),
+                    [getattr(r, 'tool', '?') for r in analyzer_results],
+                )
+                system_prompt, user_prompt = self._prompt_builder.build_analyzer_review_prompt(
+                    pr_context=pr_context,
+                    tool_findings=all_findings,
+                )
+                analyzer_response = await self._provider.complete(
+                    user_prompt, system=system_prompt
+                )
+                pass3_comments = self._parse_inline_comments(analyzer_response.content)
+
+                # Pass 3 のコメントを追加（MAX_INLINE_COMMENTS の限界内で）
+                remaining_slots = MAX_INLINE_COMMENTS - len(result.inline_comments)
+                if remaining_slots > 0 and pass3_comments:
+                    added = pass3_comments[:remaining_slots]
+                    result.inline_comments.extend(added)
+                    logger.info(
+                        "Pass 3 complete | analyzer_comments=%d | total_inline=%d",
+                        len(added),
+                        len(result.inline_comments),
+                    )
+                else:
+                    logger.info(
+                        "Pass 3 complete but inline cap reached | skipped=%d",
+                        len(pass3_comments),
+                    )
+            else:
+                logger.info("Pass 3 skipped | no analyzer findings")
+        else:
+            logger.info("Pass 3 skipped | no analyzer results provided")
 
         return result
 

@@ -1,0 +1,73 @@
+{# CodeHawk — Pass 3: Analyzer Integration Review Template #}
+{# 目的: Linter/SAST/シークレット検出の結果をLLMで解釈し、追加インラインコメントを生成 #}
+
+## Pass 3: 静的解析結果レビュー
+
+### Pull Request 情報
+- **リポジトリ**: {{ pr.repo_full_name }}
+- **PR番号**: #{{ pr.pr_number }}
+- **タイトル**: {{ pr.pr_title }}
+- **ブランチ**: {{ pr.head_branch }} → {{ pr.base_branch }}
+
+---
+
+### 変更されたファイル
+{% for file in pr.changed_files %}
+- `{{ file.path }}` (+{{ file.added_lines }} / -{{ file.removed_lines }})
+{% endfor %}
+
+---
+
+### 静的解析ツールの検出結果
+
+{% if tool_findings %}
+以下の問題が静的解析ツールによって検出されました。
+これらの問題をコードレビューコメントとして解釈し、開発者に具体的な修正方法を提示してください。
+
+{% for finding in tool_findings %}
+#### {{ finding.tool }} — {{ finding.severity | upper }}
+- **ファイル**: `{{ finding.path }}`
+- **行番号**: {{ finding.line }}{% if finding.col > 0 %} (col {{ finding.col }}){% endif %}
+- **ルールID**: `{{ finding.rule_id }}`
+- **メッセージ**: {{ finding.message }}
+
+{% endfor %}
+{% else %}
+静的解析ツールにより問題は検出されませんでした。
+{% endif %}
+
+---
+
+### 変更差分 (参照用)
+```diff
+{{ pr.unified_diff[:30000] }}
+```
+{% if pr.unified_diff | length > 30000 %}
+... (差分が大きいため省略)
+{% endif %}
+
+---
+
+## 出力形式
+
+以下のJSON形式でインラインコメントを返してください。
+**静的解析ツールが検出した問題のみ**を対象とし、Pass 1・2で既にコメントした内容は除いてください。
+問題がない場合は空配列 `[]` を返してください。
+
+```json
+[
+  {
+    "path": "対象ファイルのパス",
+    "line": 行番号,
+    "severity": "critical | warning | info | suggestion",
+    "body": "ツールの検出理由と具体的な修正方法を含むコメント"
+  }
+]
+```
+
+### 重要な注意事項
+- `path` はPRの変更ファイルに含まれるパスのみ指定してください
+- `line` は変更後ファイルの行番号を指定してください
+- 各コメントは修正方法を具体的に示してください
+- セキュリティ問題（シークレット漏洩等）は必ず "critical" にしてください
+- 言語: **{{ language }}**

@@ -110,7 +110,7 @@ class TestClaudeProvider:
 # ─────────────────────────────────────────────────────────────────
 
 class TestOllamaProvider:
-    """OllamaProvider のスタブ動作テスト"""
+    """OllamaProvider の Phase 2 実装テスト"""
 
     @pytest.fixture
     def ollama_provider(self):
@@ -125,14 +125,95 @@ class TestOllamaProvider:
     def test_model_name(self, ollama_provider):
         assert ollama_provider.model_name == "codellama:34b"
 
-    async def test_complete_raises_not_implemented(self, ollama_provider):
-        """Phase 1では complete() が NotImplementedError を発生させること"""
-        with pytest.raises(NotImplementedError, match="Phase 2"):
-            await ollama_provider.complete("test prompt")
+    async def test_complete_calls_ollama_api(self, ollama_provider, mocker):
+        """complete() が Ollama API を呼び出し、LLMResponse を返すこと"""
+        mock_response = mocker.MagicMock()
+        mock_response.status_code = 200
+        mock_response.raise_for_status = mocker.MagicMock()
+        mock_response.json.return_value = {
+            "response": "コードレビュー結果です",
+            "prompt_eval_count": 150,
+            "eval_count": 80,
+        }
+
+        mocker.patch("httpx.AsyncClient.post", return_value=mock_response)
+
+        response = await ollama_provider.complete(
+            prompt="このコードをレビューしてください",
+            system="あなたはコードレビュアーです",
+        )
+
+        assert isinstance(response, LLMResponse)
+        assert response.content == "コードレビュー結果です"
+        assert response.provider == "ollama"
+        assert response.model == "codellama:34b"
+        assert response.input_tokens == 150
+        assert response.output_tokens == 80
+
+    async def test_complete_without_system(self, ollama_provider, mocker):
+        """systemプロンプトなしでも complete() が動作すること"""
+        mock_response = mocker.MagicMock()
+        mock_response.status_code = 200
+        mock_response.raise_for_status = mocker.MagicMock()
+        mock_response.json.return_value = {
+            "response": "レスポンス",
+            "prompt_eval_count": 50,
+            "eval_count": 30,
+        }
+        mocker.patch("httpx.AsyncClient.post", return_value=mock_response)
+
+        response = await ollama_provider.complete(prompt="テスト")
+        assert response.content == "レスポンス"
+
+    async def test_complete_includes_system_in_prompt(self, ollama_provider, mocker):
+        """systemプロンプトが [INST] 形式でプロンプトに含まれること"""
+        posted_payloads = []
+
+        async def capture_post(url, **kwargs):
+            posted_payloads.append(kwargs.get("json", {}))
+            mock_resp = mocker.MagicMock()
+            mock_resp.status_code = 200
+            mock_resp.raise_for_status = mocker.MagicMock()
+            mock_resp.json.return_value = {
+                "response": "ok",
+                "prompt_eval_count": 10,
+                "eval_count": 5,
+            }
+            return mock_resp
+
+        mocker.patch("httpx.AsyncClient.post", side_effect=capture_post)
+
+        await ollama_provider.complete(
+            prompt="コードをレビューして",
+            system="あなたはシニアエンジニアです",
+        )
+
+        assert len(posted_payloads) == 1
+        payload = posted_payloads[0]
+        assert "[INST]" in payload["prompt"]
+        assert "あなたはシニアエンジニアです" in payload["prompt"]
+        assert "stream" in payload
+        assert payload["stream"] is False
+
+    async def test_health_check_returns_true_when_online(self, ollama_provider, mocker):
+        """Ollamaサーバーが起動している場合、health_check()はTrueを返すこと"""
+        mock_response = mocker.MagicMock()
+        mock_response.status_code = 200
+        mocker.patch("httpx.AsyncClient.get", return_value=mock_response)
+        result = await ollama_provider.health_check()
+        assert result is True
 
     async def test_health_check_returns_false_when_offline(self, ollama_provider, mocker):
         """Ollamaサーバーが起動していない場合、health_check()はFalseを返すこと"""
         mocker.patch("httpx.AsyncClient.get", side_effect=Exception("Connection refused"))
+        result = await ollama_provider.health_check()
+        assert result is False
+
+    async def test_health_check_returns_false_on_non_200(self, ollama_provider, mocker):
+        """HTTP 200以外はFalseを返すこと"""
+        mock_response = mocker.MagicMock()
+        mock_response.status_code = 503
+        mocker.patch("httpx.AsyncClient.get", return_value=mock_response)
         result = await ollama_provider.health_check()
         assert result is False
 
