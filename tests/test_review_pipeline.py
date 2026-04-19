@@ -138,6 +138,10 @@ class TestReviewPipeline:
                 post_review=AsyncMock(return_value=2)
             ),
         )
+        # キャッシュをモック（シングルトン汚染防止）
+        mock_cache = MagicMock()
+        mock_cache.get.return_value = None  # 常にキャッシュMISS
+        mocker.patch("src.worker._review_pipeline.get_review_cache", return_value=mock_cache)
 
         result = await run_review_pipeline(
             repo_full_name="owner/repo",
@@ -188,6 +192,11 @@ class TestReviewPipeline:
 
         commenter_mock = MagicMock(post_review=AsyncMock(return_value=1))
         mocker.patch("src.worker._review_pipeline.GitHubCommenter", return_value=commenter_mock)
+
+        # キャッシュをモック（シングルトン汚染防止）
+        mock_cache = MagicMock()
+        mock_cache.get.return_value = None  # 常にキャッシュMISS
+        mocker.patch("src.worker._review_pipeline.get_review_cache", return_value=mock_cache)
 
         await run_review_pipeline(repo_full_name="owner/repo", pr_number=7)
 

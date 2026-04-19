@@ -8,6 +8,7 @@ import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from src.gateway.api_router import router as api_router
 from src.gateway.webhook import router as webhook_router
 
 # ─────────────────────────────────────────────────────────────────
@@ -28,9 +29,10 @@ app = FastAPI(
     title="CodeHawk Gateway",
     description=(
         "AI Code Review & Security Check System — GitHub Webhook Gateway.\n\n"
-        "GitHub PRのWebhookを受信し、AIレビューパイプラインへ転送します。"
+        "GitHub PRのWebhookを受信し、AIレビューパイプラインへ転送します。\n"
+        "Phase 5: 並列化・キャッシュ・トークン最適化済み。"
     ),
-    version="1.0.0",
+    version="5.0.0",
     docs_url="/docs",
     redoc_url="/redoc",
 )
@@ -43,6 +45,7 @@ app.add_middleware(
 )
 
 app.include_router(webhook_router)
+app.include_router(api_router)
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -51,7 +54,7 @@ app.include_router(webhook_router)
 @app.get("/health", tags=["health"], summary="ヘルスチェック")
 async def health_check() -> dict:
     """サービスの死活確認エンドポイント（Docker healthcheck / Cloudflare Tunnel確認用）"""
-    return {"status": "ok", "service": "codehawk-gateway", "version": "1.0.0"}
+    return {"status": "ok", "service": "codehawk-gateway", "version": "5.0.0"}
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -59,7 +62,7 @@ async def health_check() -> dict:
 # ─────────────────────────────────────────────────────────────────
 @app.on_event("startup")
 async def on_startup() -> None:
-    logger.info("🦅 CodeHawk Gateway started (version=1.0.0)")
+    logger.info("🦅 CodeHawk Gateway started (version=5.0.0)")
 
 
 @app.on_event("shutdown")

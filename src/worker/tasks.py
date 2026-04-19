@@ -36,6 +36,7 @@ def review_pull_request(
     self,
     repo_full_name: str,
     pr_number: int,
+    dry_run: bool = False,
 ) -> dict:
     """
     PRレビューメインタスク。
@@ -66,6 +67,7 @@ def review_pull_request(
             run_review_pipeline(
                 repo_full_name=repo_full_name,
                 pr_number=pr_number,
+                dry_run=dry_run,
             )
         )
         logger.info(
