@@ -123,3 +123,34 @@ export interface Usage {
   token_usage: TokenUsage;
   plan: PlanTier;
 }
+
+// ── 設定 ──────────────────────────────────────────────────────────
+export interface WebhookSecretResponse {
+  masked_secret: string;
+  webhook_url: string;
+}
+
+export interface ConfigYamlResponse {
+  yaml_content: string;
+}
+
+// ── 学習ルール ────────────────────────────────────────────────────
+export interface LearningItem {
+  id: number;
+  rule_text: string;
+  language: string;
+  context: string;
+  usage_count: number;
+  created_at: string;
+}
+
+export interface AddLearningRequest {
+  rule_text: string;
+  language?: string;
+  context?: string;
+}
+
+export interface LearningListResponse {
+  items: LearningItem[];
+  total: number;
+}

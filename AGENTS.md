@@ -25,11 +25,12 @@
 ### ⚠️ レイヤー責任者の承認が必要
 | レイヤー | パス | 責任範囲 |
 |---------|------|---------|
-| Gateway | `src/gateway/` | Webhook受信・HMAC検証・設定ロード |
+| Gateway | `src/gateway/` | Webhook受信・HMAC検証・設定ロード・OAuth・REST API |
 | Worker | `src/worker/` | Celeryタスク・パイプライン実行 |
 | Collector | `src/collector/` | diff取得・Issue取得 |
 | Engine | `src/engine/` | LLMプロバイダー・プロンプト構築・レビュー実行 |
 | Output | `src/output/` | GitHub投稿・フォーマット |
+| Platform | `src/platform/` | Gitプラットフォーム抽象化・GitHub/GitLab/Bitbucket |
 
 ### 🔒 FROZEN — 変更禁止（変更は設計レビュー必須）
 | ファイル/項目 | 理由 |
@@ -38,18 +39,22 @@
 | `src/gateway/config.py` の `CodeHawkYaml` スキーマ | `.CodeHawk.yaml`の後方互換性 |
 | `src/collector/diff_parser.py` の `PRContext` / `ChangedFile` データクラス | 全レイヤーが依存 |
 | `src/engine/review_agent.py` の `ReviewResult` / `InlineComment` データクラス | Output層が依存 |
+| `src/platform/base.py` の `GitPlatform` インターフェース | 全プラットフォームが依存 |
 | `docker-compose.yml` のネットワーク名・サービス名 | 外部依存（Cloudflare設定等）に影響 |
 
 ---
 
 ## フェーズ別実装可能範囲
 
-| フェーズ | 実装可能範囲 |
-|---------|------------|
-| Phase 1 (現在) | Gateway, Worker, Collector(diff/issue), Engine(Claude), Output |
-| Phase 2 | `src/analyzer/` (新規), `src/collector/ast_builder.py` (新規), Ollama実装 |
-| Phase 3 | `src/knowledge/` (新規), Discord通知, チャットIF |
-| Phase 4 | `src/saas/` (新規), Webダッシュボード, GitLab/Bitbucket拡張 |
+| フェーズ | 状態 | 実装可能範囲 |
+|---------|------|------------|
+| Phase 1 | ✅ done | Gateway, Worker, Collector(diff/issue), Engine(Claude), Output |
+| Phase 2 | ✅ done | `src/analyzer/`, Linter/SAST, SecretsChecker, Ollama, 3パスレビュー |
+| Phase 3 | ✅ done | `src/knowledge/`, Discord通知, @codehawk チャット |
+| Phase 4 | ✅ done | `src/saas/`, GitHub App OAuth, マルチテナント, レートリミット |
+| Phase 5 | ✅ done | 並列化, DiffCache/ReviewCache, トークン最適化, MetricsCollector |
+| Phase 6 | ✅ done | Webダッシュボード(React+TS), REST API, Settings, Learnings, `src/platform/` |
+| Phase 7 | 🔲 next | GitLab本実装, Stripe課金, Bitbucket拡張, WebSocket通知 |
 
 ---
 
