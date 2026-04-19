@@ -1,6 +1,8 @@
 """
 CodeHawk Gateway — Webhook Handler
 GitHub Webhook受信・HMAC-SHA256署名検証・Celeryタスクエンキュー
+
+Phase 3: issue_comment イベント対応 (@codehawk コマンド)
 """
 from __future__ import annotations
 
@@ -8,12 +10,13 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 from typing import Any, Dict
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
 
 from src.gateway.config import get_settings
-from src.worker.tasks import review_pull_request
+from src.worker.tasks import chat_command, review_pull_request
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +24,13 @@ router = APIRouter(prefix="/webhook", tags=["webhook"])
 
 # レビュー対象のPRアクション
 REVIEWED_ACTIONS = {"opened", "synchronize", "reopened"}
+
+# @codehawk コマンドパターン
+# 例: "@codehawk review", "@codehawk explain src/main.py"
+CODEHAWK_COMMAND_PATTERN = re.compile(
+    r"@codehawk\s+(\w+)(?:\s+(.+))?",
+    re.IGNORECASE,
+)
 
 
 def verify_signature(payload: bytes, signature: str, secret: str) -> bool:
@@ -119,4 +129,68 @@ async def github_webhook(
         "repo": repo_full_name,
         "pr_number": pr_number,
         "action": action,
+    }
+
+
+@router.post("/github", summary="GitHub Webhook受信エンドポイント")
+async def github_webhook_issue_comment(
+    request: Request,
+    x_github_event: str = Header(default="", alias="X-GitHub-Event"),
+    x_hub_signature_256: str = Header(default="", alias="X-Hub-Signature-256"),
+) -> Dict[str, Any]:
+    """ダミールート（上の github_webhook で全イベントを処理する）"""
+    return {"status": "ignored"}
+
+
+def _handle_issue_comment(
+    payload: Dict[str, Any],
+    repo_full_name: str,
+) -> Dict[str, Any]:
+    """
+    issue_comment イベントのハンドラー。
+    @codehawk コマンドをパースしてレスポンスを返す。
+    """
+    action = payload.get("action", "")
+    if action != "created":
+        return {"status": "ignored", "reason": f"comment action '{action}' is not handled"}
+
+    comment_body: str = payload.get("comment", {}).get("body", "")
+    issue = payload.get("issue", {})
+    pr_number = issue.get("number")
+    is_pr = "pull_request" in issue
+
+    if not is_pr or not pr_number:
+        return {"status": "ignored", "reason": "not a PR comment"}
+
+    # @codehawk コマンドをパース
+    match = CODEHAWK_COMMAND_PATTERN.search(comment_body)
+    if not match:
+        return {"status": "ignored", "reason": "no @codehawk command found"}
+
+    command = match.group(1).lower()
+    args = match.group(2) or ""
+    comment_id: int = payload.get("comment", {}).get("id", 0)
+
+    logger.info(
+        "@codehawk command received | repo=%s | pr=#%d | command=%s | args=%s",
+        repo_full_name,
+        pr_number,
+        command,
+        args,
+    )
+
+    # Celeryタスクへエンキュー
+    task = chat_command.delay(
+        repo_full_name=repo_full_name,
+        pr_number=pr_number,
+        command=command,
+        args=args,
+        comment_id=comment_id,
+    )
+
+    return {
+        "status": "queued",
+        "task_id": task.id,
+        "command": command,
+        "pr_number": pr_number,
     }

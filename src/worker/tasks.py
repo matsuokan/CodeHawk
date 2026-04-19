@@ -85,3 +85,73 @@ def review_pull_request(
             self.request.retries + 1,
         )
         raise self.retry(exc=exc)
+
+
+@celery_app.task(
+    base=ReviewTask,
+    bind=True,
+    name="src.worker.tasks.chat_command",
+    max_retries=2,
+    default_retry_delay=30,
+)
+def chat_command(
+    self,
+    repo_full_name: str,
+    pr_number: int,
+    command: str,
+    args: str = "",
+    comment_id: int = 0,
+) -> dict:
+    """
+    @codehawk チャットコマンドタスク (Phase 3)。
+
+    Args:
+        repo_full_name: "owner/repo" 形式のリポジトリ名
+        pr_number: PRナンバー
+        command: コマンド名 (review, explain, help)
+        args: コマンド引数
+        comment_id: 返信元のコメントID
+
+    Returns:
+        チャット応答結果辞書
+    """
+    import asyncio
+
+    from src.worker.chat_pipeline import run_chat_pipeline
+
+    logger.info(
+        "Chat command task started | repo=%s | pr=#%d | command=%s | attempt=%d",
+        repo_full_name,
+        pr_number,
+        command,
+        self.request.retries + 1,
+    )
+
+    try:
+        result = asyncio.run(
+            run_chat_pipeline(
+                repo_full_name=repo_full_name,
+                pr_number=pr_number,
+                command=command,
+                args=args,
+                comment_id=comment_id,
+            )
+        )
+        logger.info(
+            "Chat command task completed | repo=%s | pr=#%d | command=%s | status=%s",
+            repo_full_name,
+            pr_number,
+            command,
+            result.get("status", "unknown"),
+        )
+        return result
+
+    except Exception as exc:
+        logger.exception(
+            "Chat command task failed | repo=%s | pr=#%d | command=%s",
+            repo_full_name,
+            pr_number,
+            command,
+        )
+        raise self.retry(exc=exc)
+
