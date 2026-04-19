@@ -1,0 +1,79 @@
+{# ────────────────────────────────────────────────────────────────── #}
+{# CodeHawk — Pass 1: PRサマリー生成プロンプト                        #}
+{# 使用変数: pr (PRContext), issues (IssueContext[]), config, language #}
+{# ────────────────────────────────────────────────────────────────── #}
+
+# Pull Request レビュー依頼 — Pass 1: サマリー生成
+
+## PR 情報
+| 項目 | 内容 |
+|------|------|
+| リポジトリ | `{{ pr.repo_full_name }}` |
+| PR番号 | [#{{ pr.pr_number }}]({{ pr.pr_url }}) |
+| タイトル | {{ pr.pr_title }} |
+| 作成者 | @{{ pr.author }} |
+| ブランチ | `{{ pr.head_branch }}` → `{{ pr.base_branch }}` |
+| コミット数 | {{ pr.commits_count }} |
+| 変更ファイル数 | {{ pr.changed_files | length }} |
+
+## PR 説明
+```
+{{ pr.pr_body if pr.pr_body else "（説明なし）" }}
+```
+
+{% if issues %}
+## 関連 Issue
+{% for issue in issues %}
+### [#{{ issue.number }}] {{ issue.title }} ({{ issue.state }})
+{% if issue.labels %}
+ラベル: {{ issue.labels | join(", ") }}
+{% endif %}
+
+{{ issue.body[:800] if issue.body else "（説明なし）" }}
+{% if issue.body | length > 800 %}
+... (省略)
+{% endif %}
+
+{% endfor %}
+{% endif %}
+
+## 変更ファイル一覧
+{% for file in pr.changed_files %}
+- `{{ file.path }}`（+{{ file.added_lines }} / -{{ file.removed_lines }}）{% if file.is_new_file %} **[NEW FILE]**{% elif file.is_deleted_file %} **[DELETED]**{% elif file.is_renamed %} **[RENAMED from `{{ file.source_path }}`]**{% endif %}
+{% endfor %}
+
+## Unified Diff
+```diff
+{{ pr.unified_diff }}
+```
+
+{% if config.reviews.path_instructions %}
+## リポジトリ固有のレビュールール
+{% for pi in config.reviews.path_instructions %}
+- **`{{ pi.path }}`**: {{ pi.instructions }}
+{% endfor %}
+
+{% endif %}
+## タスク
+
+以下の構造で PR のサマリーレビューを日本語で生成してください（コードスニペット・関数名等は英語保持）:
+
+### 必須セクション
+
+**1. 変更概要** (2〜4文)
+PR全体の変更目的、影響範囲、主要な技術的変更を簡潔に説明する。
+
+**2. ウォークスルー**（ファイル別）
+変更されたファイルごとに1〜3行の箇条書きで何が変わったかを説明する。
+
+**3. 重要な指摘事項**（問題がある場合のみ）
+バグリスク・設計上の懸念・セキュリティ上の注意点・パフォーマンス問題を列挙する。
+問題がなければこのセクションは省略する。
+
+**4. レビュー判定**
+以下のいずれかで判定する:
+- ✅ **承認可** — 重大な問題なし
+- ⚠️ **要確認** — 軽微な問題または改善提案あり
+- 🚨 **要修正** — バグ・セキュリティ問題等、マージ前に修正が必要
+
+具体的な根拠（どのファイルのどの変更が問題か）を必ず記載すること。

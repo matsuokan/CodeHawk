@@ -1,0 +1,89 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────────────────────────
+# CodeHawk — Docker Compose (Phase 1: Foundation)
+# Services: gateway, worker, redis, cloudflared
+# Network:  codehawk-net (bridge, internal)
+# ─────────────────────────────────────────────────────────────────
+
+services:
+  # ── Layer 1: Webhook Gateway ──────────────────────────────────
+  mdl-gateway:
+    build:
+      context: .
+      dockerfile: src/gateway/Dockerfile
+    container_name: mdl-gateway
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    networks:
+      - codehawk-net
+    depends_on:
+      mdl-redis:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # ── Layer 1: Celery Worker ────────────────────────────────────
+  mdl-worker:
+    build:
+      context: .
+      dockerfile: src/worker/Dockerfile
+    container_name: mdl-worker
+    env_file:
+      - .env
+    networks:
+      - codehawk-net
+    depends_on:
+      mdl-redis:
+        condition: service_healthy
+    restart: unless-stopped
+    # Celery Flowerによるモニタリング用ポート（任意）
+    # ports:
+    #   - "5555:5555"
+
+  # ── Redis (Task Queue + Cache) ────────────────────────────────
+  mdl-redis:
+    image: redis:7-alpine
+    container_name: mdl-redis
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    networks:
+      - codehawk-net
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  # ── Cloudflare Tunnel (B: 新規専用トンネル) ───────────────────
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: mdl-cloudflared
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
+    networks:
+      - codehawk-net
+    depends_on:
+      mdl-gateway:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  codehawk-net:
+    name: codehawk-net
+    driver: bridge
+
+volumes:
+  redis_data:
+    name: codehawk-redis-data

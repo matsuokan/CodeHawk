@@ -1,0 +1,57 @@
+# .CodeHawk.yaml — CodeHawk自身のリポジトリ設定
+# リポジトリルートに配置することでCodeHawkがこの設定を自動ロードします。
+# 設定例として、CodeHawkリポジトリ自身のレビューポリシーを定義しています。
+
+language: ja  # レビューコメント言語: ja | en
+
+llm:
+  provider: claude                # claude | ollama | gemini
+  model: claude-sonnet-4-6        # バランス型・コスト効率◎
+  fallback: ollama                # プライマリ障害時のフォールバック
+  fallback_model: codellama:34b   # Ollamaモデル（Phase 2以降で有効化）
+  # 高品質オプション（コスト高）:
+  # model: claude-opus-4-6
+
+reviews:
+  auto_review: true   # PR作成時に自動レビュー開始
+  draft_pr: false     # Draft PRはレビュー対象外
+
+  # レビュー除外パスのフィルター（! = 除外）
+  path_filters:
+    - "!**/*.md"              # Markdownドキュメントは除外
+    - "!**/*.txt"             # テキストファイルは除外
+    - "!**/.env*"             # 環境変数ファイルは除外
+    - "!**/fixtures/**"       # テストフィクスチャは除外
+
+  # パス別カスタムレビュー指示
+  path_instructions:
+    - path: "src/gateway/**"
+      instructions: |
+        Webhook受信エンドポイントは必ずHMAC-SHA256署名検証を行っていることを確認。
+        FastAPIのレスポンスは常にHTTPステータスコードを明示すること。
+
+    - path: "src/engine/providers/**"
+      instructions: |
+        Provider Patternの抽象インターフェース（BaseLLMProvider）を継承していること。
+        APIキーは直接ハードコードせず、Settingsクラス経由で取得すること。
+
+    - path: "src/worker/**"
+      instructions: |
+        Celeryタスクは必ずリトライ設定を持つこと。
+        asyncio.run()の呼び出しは1タスクにつき1回のみとすること。
+
+    - path: "tests/**"
+      instructions: |
+        モックを使用する場合はpytest-mockを使用すること。
+        非同期テストはpytest-asyncio（asyncio_mode = "auto"）を使用すること。
+
+tools:
+  # Phase 2以降で有効化
+  linters: []
+  sast: []
+  secrets: [gitleaks]
+
+notifications:
+  discord:
+    webhook_url: ${DISCORD_WEBHOOK_URL}
+    on_critical: true

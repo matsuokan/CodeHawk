@@ -1,0 +1,51 @@
+# 環境変数（シークレット含む）
+.env
+.env.local
+.env.production
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# uv
+.uv/
+uv.lock
+
+# pytest
+.pytest_cache/
+.coverage
+htmlcov/
+*.junit.xml
+
+# mypy
+.mypy_cache/
+
+# Docker
+.docker/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# macOS
+.DS_Store
+
+# ローカルログ
+*.log
+logs/
+
+# Sandbox一時ファイル
+sandbox/repos/
+sandbox/tmp/

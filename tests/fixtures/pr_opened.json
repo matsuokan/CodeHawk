@@ -1,0 +1,41 @@
+{
+  "action": "opened",
+  "number": 42,
+  "pull_request": {
+    "number": 42,
+    "title": "feat: Add HMAC signature verification to webhook handler",
+    "body": "## Summary\n\nAdds HMAC-SHA256 signature verification to the GitHub webhook handler.\n\nCloses #10\nFixes #11\n\n## Changes\n- Added `verify_signature()` function\n- Added unit tests for signature verification\n- Updated FastAPI endpoint to use new verification",
+    "state": "open",
+    "draft": false,
+    "html_url": "https://github.com/mdl-systems/CodeHawk/pull/42",
+    "user": {
+      "login": "matsuo",
+      "id": 12345
+    },
+    "head": {
+      "ref": "feat/hmac-verification",
+      "sha": "abc123def456abc123def456abc123def456abcd"
+    },
+    "base": {
+      "ref": "main",
+      "sha": "111222333444555666777888999000aaabbbccc"
+    },
+    "commits": 3,
+    "additions": 85,
+    "deletions": 12,
+    "changed_files": 4
+  },
+  "repository": {
+    "id": 987654321,
+    "full_name": "mdl-systems/CodeHawk",
+    "name": "CodeHawk",
+    "private": true,
+    "html_url": "https://github.com/mdl-systems/CodeHawk",
+    "owner": {
+      "login": "mdl-systems"
+    }
+  },
+  "sender": {
+    "login": "matsuo"
+  }
+}

@@ -1,0 +1,25 @@
+# Phase 2 以降: Python SASTサンドボックス
+# このDockerfileはPhase 1では使用しない。
+# Phase 2で静的解析（Ruff, Bandit, Semgrep, pip-audit）を安全に実行するサンドボックス用。
+
+FROM python:3.12-slim
+
+# セキュリティ設定（TODO Phase 2: seccompプロファイルはCompose側で設定）
+# - read-only rootfs: Phase 2で設定
+# - no-new-privileges: Phase 2で設定
+# - ネットワーク制限: mdl-sandbox-net のみ
+
+# 静的解析ツール（Phase 2で有効化）
+# RUN pip install ruff mypy bandit pip-audit semgrep
+
+WORKDIR /sandbox
+
+RUN useradd -m -u 2000 sandbox-user
+USER sandbox-user
+
+# NOTE: Phase 2では以下のフローで使用:
+# 1. Worker が解析対象コードを /sandbox/repo にマウント
+# 2. コンテナを起動してツールを実行
+# 3. 結果をJSON形式で stdout に出力
+# 4. コンテナを破棄（ゼロデータ保持）
+CMD ["echo", "CodeHawk Sandbox — Phase 2 pending"]

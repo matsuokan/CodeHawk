@@ -1,0 +1,79 @@
+{# ────────────────────────────────────────────────────────────────── #}
+{# CodeHawk — Pass 2: インラインコメント生成プロンプト                #}
+{# 使用変数: pr (PRContext), issues (IssueContext[]),                 #}
+{#           config, language, path_instruction (Optional[str])       #}
+{# ────────────────────────────────────────────────────────────────── #}
+
+# Pull Request レビュー依頼 — Pass 2: インラインコメント生成
+
+## PR 情報
+| 項目 | 内容 |
+|------|------|
+| リポジトリ | `{{ pr.repo_full_name }}` |
+| PR番号 | [#{{ pr.pr_number }}]({{ pr.pr_url }}) |
+| タイトル | {{ pr.pr_title }} |
+| 変更ファイル数 | {{ pr.changed_files | length }} |
+
+{% if path_instruction %}
+## ⚠️ このPRに適用されるカスタムレビュールール
+{{ path_instruction }}
+
+{% endif %}
+{% if issues %}
+## 関連 Issue（コンテキスト参考）
+{% for issue in issues %}
+- [#{{ issue.number }}] **{{ issue.title }}** ({{ issue.state }}){% if issue.labels %} — {{ issue.labels | join(", ") }}{% endif %}
+{% endfor %}
+
+{% endif %}
+## Unified Diff（レビュー対象）
+```diff
+{{ pr.unified_diff }}
+```
+
+## タスク
+
+上記の diff を精査し、**実際に問題のある箇所のみ**をインラインコメントとして生成してください。
+
+### 重要なルール
+
+1. **証拠ベース**: diff に存在する変更（追加行・削除行）についてのみコメントする。推測や仮定に基づくコメントは禁止
+2. **行番号の正確性**: `line` は変更後のファイル（`+` 行）の正確な行番号を指定すること
+3. **日本語**: コメント本文は日本語で記述（関数名・変数名・コードスニペットは英語保持）
+4. **コメント数の節制**: 明らかに問題のある箇所のみを指摘（最大20件）。軽微なスタイル指摘は不要
+
+### severity（重大度）の基準
+
+| severity | 基準 |
+|----------|------|
+| `critical` | バグ・セキュリティ脆弱性・データ損失リスク・本番障害につながる問題 |
+| `warning` | パフォーマンス問題・設計上の懸念・将来のバグリスク |
+| `info` | 可読性の改善・ベストプラクティスへの言及 |
+| `suggestion` | 代替実装の提案・リファクタリング提案 |
+
+### 出力形式
+
+**必ず以下のJSON配列形式のみで回答すること。前後に説明文を追加しないこと。**
+
+```json
+[
+  {
+    "path": "src/gateway/webhook.py",
+    "line": 42,
+    "severity": "critical",
+    "body": "HMAC検証バイパスのリスク: `signature` が空文字列の場合、`startswith('sha256=')` は `False` を返しても、後続の処理で例外なく通過する可能性があります。空文字列の場合は早期に `401` を返すべきです。\n\n```python\nif not signature:\n    raise HTTPException(status_code=401, detail='Missing signature')\n```"
+  },
+  {
+    "path": "src/engine/llm_router.py",
+    "line": 88,
+    "severity": "warning",
+    "body": "`_build_provider()` で未知のプロバイダー名を受け取った際、ワーニングログを出すのみで `ClaudeProvider` にフォールバックしています。設定ミスに気づきにくいため、エラーをraiseするか、少なくとも起動時にバリデーションを行うことを検討してください。"
+  }
+]
+```
+
+問題が見つからない場合は空の配列 `[]` を返すこと:
+
+```json
+[]
+```
